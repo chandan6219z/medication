@@ -1,0 +1,258 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Default-deny global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global hardened helper primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidUnitType(unit) {
+      return unit is string && unit in ['Tablets', 'Capsules', 'Drops', 'ml'];
+    }
+
+    // Validation Blueprint: User
+    function isValidUser(data, userId) {
+      return data.keys().hasAll(['id', 'name', 'email', 'role', 'createdAt'])
+        && data.keys().hasOnly(['id', 'name', 'email', 'role', 'createdAt'])
+        && isValidId(data.id)
+        && data.id == userId
+        && data.id == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.role is string && data.role == 'caretaker'
+        && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: Resident
+    function isValidResident(data) {
+      return data.keys().hasAll([
+          'caretaker_id', 'full_name', 'age', 'room_number',
+          'emergency_contact', 'allergies_notes', 'patient_login_code',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'caretaker_id', 'full_name', 'age', 'room_number',
+          'emergency_contact', 'allergies_notes', 'patient_login_code',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.caretaker_id)
+        && data.caretaker_id == request.auth.uid
+        && data.full_name is string && data.full_name.size() >= 1 && data.full_name.size() <= 100
+        && data.age is number && data.age >= 1 && data.age <= 130
+        && data.room_number is string && data.room_number.size() >= 1 && data.room_number.size() <= 24
+        && data.emergency_contact is string && data.emergency_contact.size() <= 160
+        && data.allergies_notes is string && data.allergies_notes.size() <= 500
+        && data.patient_login_code is string
+        && data.patient_login_code.size() >= 3 && data.patient_login_code.size() <= 32
+        && data.patient_login_code.matches('^[A-Za-z0-9\\-]+$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: Medication
+    function isValidMedication(data) {
+      return data.keys().hasAll([
+          'resident_id', 'caretaker_id', 'medicine_name', 'dosage_per_serving',
+          'units_per_serving', 'scheduled_time', 'frequency',
+          'total_initial_quantity', 'available_quantity', 'unit_type',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'resident_id', 'caretaker_id', 'medicine_name', 'dosage_per_serving',
+          'units_per_serving', 'scheduled_time', 'frequency',
+          'total_initial_quantity', 'available_quantity', 'unit_type',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.resident_id)
+        && isValidId(data.caretaker_id)
+        && data.caretaker_id == request.auth.uid
+        && data.medicine_name is string && data.medicine_name.size() >= 1 && data.medicine_name.size() <= 120
+        && data.dosage_per_serving is string && data.dosage_per_serving.size() >= 1 && data.dosage_per_serving.size() <= 60
+        && data.units_per_serving is number && data.units_per_serving > 0 && data.units_per_serving <= 1000
+        && data.scheduled_time is string
+        && data.scheduled_time.size() >= 4 && data.scheduled_time.size() <= 20
+        && data.scheduled_time.matches('^[0-9]{2}:[0-9]{2}(\\s?(AM|PM))?$')
+        && data.frequency is string && data.frequency.size() >= 1 && data.frequency.size() <= 40
+        && data.total_initial_quantity is number && data.total_initial_quantity >= 0 && data.total_initial_quantity <= 100000
+        && data.available_quantity is number && data.available_quantity >= 0 && data.available_quantity <= 100000
+        && isValidUnitType(data.unit_type)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: DoseLog
+    function isValidDoseLog(data) {
+      return data.keys().hasAll([
+          'medication_id', 'resident_id', 'caretaker_id',
+          'medicine_name', 'dosage_per_serving', 'unit_type',
+          'date', 'scheduled_time', 'status', 'confirmed_at', 'quantity_deducted'
+        ])
+        && data.keys().hasOnly([
+          'medication_id', 'resident_id', 'caretaker_id',
+          'medicine_name', 'dosage_per_serving', 'unit_type',
+          'date', 'scheduled_time', 'status', 'confirmed_at', 'quantity_deducted'
+        ])
+        && isValidId(data.medication_id)
+        && isValidId(data.resident_id)
+        && isValidId(data.caretaker_id)
+        && data.caretaker_id == request.auth.uid
+        && data.medicine_name is string && data.medicine_name.size() >= 1 && data.medicine_name.size() <= 120
+        && data.dosage_per_serving is string && data.dosage_per_serving.size() >= 1 && data.dosage_per_serving.size() <= 60
+        && isValidUnitType(data.unit_type)
+        && data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.scheduled_time is string && data.scheduled_time.size() >= 4 && data.scheduled_time.size() <= 20
+        && data.scheduled_time.matches('^[0-9]{2}:[0-9]{2}(\\s?(AM|PM))?$')
+        && data.status is string && data.status == 'Taken'
+        && data.confirmed_at is timestamp
+        && data.quantity_deducted is number && data.quantity_deducted > 0 && data.quantity_deducted <= 1000;
+    }
+
+    // Relational parent checks
+    function ownsResident(residentId) {
+      return exists(/databases/$(database)/documents/residents/$(residentId))
+        && get(/databases/$(database)/documents/residents/$(residentId)).data.caretaker_id == request.auth.uid;
+    }
+
+    function ownsMedication(medicationId, residentId) {
+      return exists(/databases/$(database)/documents/medications/$(medicationId))
+        && get(/databases/$(database)/documents/medications/$(medicationId)).data.caretaker_id == request.auth.uid
+        && get(/databases/$(database)/documents/medications/$(medicationId)).data.resident_id == residentId;
+    }
+
+    // Collection: /users/{userId} (Strict PII isolation)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUser(incoming(), userId)
+        && incoming().createdAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUser(incoming(), userId)
+        && incoming().id == existing().id
+        && incoming().role == existing().role
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email']);
+      allow delete: if false;
+    }
+
+    // Collection: /residents/{residentId}
+    match /residents/{residentId} {
+      allow get: if isSignedIn()
+        && isValidId(residentId)
+        && existing().caretaker_id == request.auth.uid;
+      allow list: if isSignedIn()
+        && existing().caretaker_id == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(residentId)
+        && isValidResident(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(residentId)
+        && isValidResident(incoming())
+        && existing().caretaker_id == request.auth.uid
+        && incoming().caretaker_id == existing().caretaker_id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'full_name', 'age', 'room_number', 'emergency_contact',
+          'allergies_notes', 'patient_login_code', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser()
+        && isValidId(residentId)
+        && existing().caretaker_id == request.auth.uid;
+    }
+
+    // Collection: /medications/{medicationId}
+    match /medications/{medicationId} {
+      allow get: if isSignedIn()
+        && isValidId(medicationId)
+        && existing().caretaker_id == request.auth.uid;
+      allow list: if isSignedIn()
+        && existing().caretaker_id == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(medicationId)
+        && isValidMedication(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && ownsResident(incoming().resident_id);
+      allow update: if isVerifiedUser()
+        && isValidId(medicationId)
+        && isValidMedication(incoming())
+        && existing().caretaker_id == request.auth.uid
+        && incoming().caretaker_id == existing().caretaker_id
+        && incoming().resident_id == existing().resident_id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Edit prescription details
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'medicine_name', 'dosage_per_serving', 'units_per_serving',
+            'scheduled_time', 'frequency', 'total_initial_quantity',
+            'available_quantity', 'unit_type', 'updatedAt'
+          ]) ||
+          // Action 2: Deduct stock upon confirming dose
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['available_quantity', 'updatedAt'])
+            && incoming().available_quantity < existing().available_quantity
+          ) ||
+          // Action 3: Refill stock
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['available_quantity', 'total_initial_quantity', 'updatedAt'])
+            && incoming().available_quantity > existing().available_quantity
+          )
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(medicationId)
+        && existing().caretaker_id == request.auth.uid;
+    }
+
+    // Collection: /dose_logs/{logId} (Immutable audit log once confirmed)
+    match /dose_logs/{logId} {
+      allow get: if isSignedIn()
+        && isValidId(logId)
+        && existing().caretaker_id == request.auth.uid;
+      allow list: if isSignedIn()
+        && existing().caretaker_id == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(logId)
+        && isValidDoseLog(incoming())
+        && incoming().confirmed_at == request.time
+        && ownsResident(incoming().resident_id)
+        && ownsMedication(incoming().medication_id, incoming().resident_id);
+      allow update: if false;
+      allow delete: if isVerifiedUser()
+        && isValidId(logId)
+        && existing().caretaker_id == request.auth.uid;
+    }
+  }
+}
